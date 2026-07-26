@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>汉字凯尔特结生成器</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪢</text></svg>" />
+</head>
+<body>
+  <header id="app-header">
+    <h1>汉字凯尔特结生成器</h1>
+    <p class="sub">输入汉字 → 空心字位图 → mirror-curve 墙图 → 单环修复 → 粉紫凯尔特结</p>
+  </header>
+  <main id="app">
+    <section class="panel" id="panel-input">
+      <h2>1 · 输入</h2>
+      <div class="row">
+        <input id="char-input" type="text" maxlength="2" value="瑶" aria-label="汉字" />
+        <select id="font-select" aria-label="字体">
+          <option value="Kaiti SC, KaiTi, STKaiti, serif">楷体</option>
+          <option value="Songti SC, SimSun, serif">宋体</option>
+          <option value="PingFang SC, Heiti SC, SimHei, sans-serif">黑体</option>
+          <option value="LiSu, STLiti, serif">隶书</option>
+        </select>
+        <select id="n-select" aria-label="网格尺寸"></select>
+        <button id="btn-rasterize" class="primary">栅格化</button>
+        <button id="btn-load-yao" title="载入瑶字黄金墙图">载入瑶字样例</button>
+      </div>
+      <div class="row">
+        <label>阈值 <input id="threshold" type="range" min="0.1" max="0.7" step="0.05" value="0.35" /></label>
+        <button id="btn-autofix">修复位图约束</button>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-editor">
+      <h2>2 · 像素编辑器 <span class="hint">点击翻转格子；红色 = 棋盘角违规</span></h2>
+      <div id="editor"></div>
+    </section>
+
+    <section class="panel" id="panel-control">
+      <h2>3 · 修复控制</h2>
+      <div class="row">
+        <button id="btn-gaps">开缺口</button>
+        <button id="btn-parity">奇偶检查</button>
+        <button id="btn-repair" class="primary">一键修复为单环</button>
+        <button id="btn-polish">抛光缺口</button>
+        <button id="btn-undo">撤销上一步</button>
+      </div>
+      <div id="stats" class="stats"></div>
+      <details open>
+        <summary>修复操作列表</summary>
+        <ol id="ops-list"></ol>
+      </details>
+    </section>
+
+    <section class="panel wide" id="panel-render">
+      <h2>4 · 渲染</h2>
+      <div class="row">
+        <label>绸带宽 <input id="opt-ribbon" type="range" min="0.2" max="0.55" step="0.01" value="0.38" /></label>
+        <label>圆角 <input id="opt-fillet" type="range" min="0.1" max="0.5" step="0.02" value="0.34" /></label>
+        <label>绸带色 <input id="opt-color-a" type="color" value="#f29bc2" /></label>
+        <label>轮廓色 <input id="opt-color-outline" type="color" value="#76539c" /></label>
+        <label><input id="opt-walls" type="checkbox" /> 墙图叠加</label>
+        <label><input id="opt-invert" type="checkbox" /> 编织取反</label>
+        <label><input id="opt-highlight" type="checkbox" checked /> 高光</label>
+      </div>
+      <div id="preview"></div>
+    </section>
+
+    <section class="panel" id="panel-export">
+      <h2>5 · 导出</h2>
+      <div class="row">
+        <button id="btn-svg">下载 SVG</button>
+        <button id="btn-png2">PNG ×2</button>
+        <button id="btn-png4">PNG ×4</button>
+        <button id="btn-share">复制分享链接</button>
+      </div>
+      <p id="export-msg" class="hint"></p>
+    </section>
+  </main>
+  <footer>
+    <p>纯前端 mirror-curve 凯尔特结 · <a href="https://github.com" rel="noopener">源码</a></p>
+  </footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
