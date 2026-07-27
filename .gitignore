@@ -144,3 +144,6 @@ vite.config.ts.timestamp-*
 
 # macOS
 .DS_Store
+
+# 本地资料（不上传）
+knot_generator_prompt.md

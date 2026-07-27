@@ -6,15 +6,7 @@
  * 沿绳带相邻自由交叉点 i 奇偶交替 ⇒ 自动严格交替编织（渲染前断言）。
  */
 
-import {
-  Wall,
-  WallType,
-  buildWallMap,
-  trace,
-  traceLoopFrom,
-  decodeState,
-  wallToCrossing,
-} from './lattice';
+import { Wall, buildWallMap, trace, traceLoopFrom, decodeState } from './lattice';
 
 export interface RenderOptions {
   /** 一个墙格的边长（px） */
@@ -35,10 +27,23 @@ export interface RenderOptions {
   };
   highlight: boolean;
   showWalls: boolean;
-  showGrid: boolean;
   /** true = 全局取反编织方向 */
   invertWeave: boolean;
+  /** 环数 >1 时逐环取色（循环使用）；单环时忽略、用渐变绸带 */
+  loopColors: string[];
 }
+
+/** 多环区分色：Okabe–Ito 色盲友好调色板（通用标准） */
+export const LOOP_COLORS = [
+  'rgb(230, 159, 0)',
+  'rgb(86, 180, 233)',
+  'rgb(0, 158, 115)',
+  'rgb(204, 121, 167)',
+  'rgb(0, 114, 178)',
+  'rgb(213, 94, 0)',
+  'rgb(240, 228, 66)',
+  'rgb(153, 153, 153)',
+];
 
 export const defaultOptions: RenderOptions = {
   cell: 40,
@@ -55,8 +60,8 @@ export const defaultOptions: RenderOptions = {
   },
   highlight: true,
   showWalls: false,
-  showGrid: false,
   invertWeave: false,
+  loopColors: LOOP_COLORS,
 };
 
 type Slash = '/' | '\\';
@@ -64,6 +69,8 @@ type Slash = '/' | '\\';
 export interface WeaveResult {
   /** 交叉点编码 i*(2N+1)+j → 在上的绳段方向 */
   overSlash: Map<number, Slash>;
+  /** 交叉点编码 → 在上绳段所属的环编号（与 loops 下标一致） */
+  overLoop: Map<number, number>;
   loops: { verts: [number, number][]; states: [number, number, number, number][] }[];
 }
 
@@ -84,6 +91,7 @@ export function computeWeave(
   for (const [s, id] of tr.loopOf) if (!repOf.has(id)) repOf.set(id, s);
   const loops: WeaveResult['loops'] = [];
   const overSlash = new Map<number, Slash>();
+  const overLoop = new Map<number, number>();
   const passCount = new Map<number, { over: number; under: number }>();
   for (const rep of repOf.values()) {
     const start = decodeState(N, rep);
@@ -102,7 +110,10 @@ export function computeWeave(
         throw new Error(`编织断言失败：交叉点 (${i},${j}) 处 over/under 未交替`);
       last = over;
       const key = i * M + j;
-      if (over) overSlash.set(key, slash);
+      if (over) {
+        overSlash.set(key, slash);
+        overLoop.set(key, loops.length - 1);
+      }
       const pc = passCount.get(key) ?? { over: 0, under: 0 };
       if (over) pc.over++;
       else pc.under++;
@@ -120,7 +131,7 @@ export function computeWeave(
         `编织断言失败：交叉点 ${Math.floor(key / M)},${key % M} over=${pc.over} under=${pc.under}`
       );
   }
-  return { overSlash, loops };
+  return { overSlash, overLoop, loops };
 }
 
 /** 顶点序列 → 圆角化 SVG path d 属性 */
@@ -171,9 +182,11 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
   const size = 2 * o.margin + 2 * N * u;
   const toX = (i: number) => o.margin + i * u;
   const toY = (j: number) => o.margin + j * u;
-  const { overSlash, loops } = computeWeave(N, walls, o.invertWeave);
+  const { overSlash, overLoop, loops } = computeWeave(N, walls, o.invertWeave);
   const M = 2 * N + 1;
-  const W = buildWallMap(N, walls);
+  // 环数 >1：逐环上色以便区分；单环：粉色渐变绸带
+  const multi = loops.length > 1;
+  const ribbonOf = (k: number) => (multi ? o.loopColors[k % o.loopColors.length] : 'url(#ribbon)');
 
   const ribbonW = o.ribbonWidth * o.cell;
   const outlineW = ribbonW + 2 * o.outlineWidth * o.cell;
@@ -181,37 +194,29 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
 
   const paths = loops.map((lp) => loopPath(lp.verts, toX, toY, fillet));
 
-  const esc = (s: string) => s;
   const svg: string[] = [];
   svg.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
   );
   svg.push(`<defs><linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="100%">` +
-    `<stop offset="0%" stop-color="${esc(o.colors.ribbonA)}"/>` +
-    `<stop offset="100%" stop-color="${esc(o.colors.ribbonB)}"/>` +
+    `<stop offset="0%" stop-color="${o.colors.ribbonA}"/>` +
+    `<stop offset="100%" stop-color="${o.colors.ribbonB}"/>` +
     `</linearGradient></defs>`);
   // 背景 + 淡蓝圆角外框
-  svg.push(`<rect width="${size}" height="${size}" fill="${esc(o.colors.background)}"/>`);
+  svg.push(`<rect width="${size}" height="${size}" fill="${o.colors.background}"/>`);
   const fw = 0.28 * o.cell;
   svg.push(
-    `<rect x="${(o.margin - fw) / 1}" y="${o.margin - fw}" width="${2 * N * u + 2 * fw}" height="${2 * N * u + 2 * fw}" rx="${o.cell * 0.7}" fill="none" stroke="${esc(o.colors.frame)}" stroke-width="${fw}"/>`
+    `<rect x="${(o.margin - fw) / 1}" y="${o.margin - fw}" width="${2 * N * u + 2 * fw}" height="${2 * N * u + 2 * fw}" rx="${o.cell * 0.7}" fill="none" stroke="${o.colors.frame}" stroke-width="${fw}"/>`
   );
-  if (o.showGrid) {
-    const g: string[] = [];
-    for (let k = 0; k <= N; k++) {
-      g.push(`<line x1="${toX(2 * k)}" y1="${toY(0)}" x2="${toX(2 * k)}" y2="${toY(2 * N)}"/>`);
-      g.push(`<line x1="${toX(0)}" y1="${toY(2 * k)}" x2="${toX(2 * N)}" y2="${toY(2 * k)}"/>`);
-    }
-    svg.push(`<g stroke="rgba(118,83,156,0.12)" stroke-width="1">${g.join('')}</g>`);
-  }
 
   // 基础层：所有环的外轮廓，再所有环的粉带
   for (const d of paths)
     svg.push(
-      `<path d="${d}" fill="none" stroke="${esc(o.colors.outline)}" stroke-width="${outlineW.toFixed(2)}" stroke-linejoin="round"/>`
+      `<path d="${d}" fill="none" stroke="${o.colors.outline}" stroke-width="${outlineW.toFixed(2)}" stroke-linejoin="round"/>`
     );
-  for (const d of paths)
-    svg.push(`<path d="${d}" fill="none" stroke="url(#ribbon)" stroke-width="${ribbonW.toFixed(2)}" stroke-linejoin="round"/>`);
+  paths.forEach((d, k) =>
+    svg.push(`<path d="${d}" fill="none" stroke="${ribbonOf(k)}" stroke-width="${ribbonW.toFixed(2)}" stroke-linejoin="round"/>`)
+  );
   if (o.highlight)
     for (const d of paths)
       svg.push(
@@ -219,7 +224,7 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
       );
 
   // 编织层：每个自由交叉点把"在上"绳段（两侧各半段）连同轮廓重画盖顶
-  const overSegs: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const overSegs: { x1: number; y1: number; x2: number; y2: number; loop: number }[] = [];
   for (const [key, slash] of overSlash) {
     const i = Math.floor(key / M);
     const j = key % M;
@@ -229,12 +234,13 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
       y1: toY(j - dy * 0.5),
       x2: toX(i + dx * 0.5),
       y2: toY(j + dy * 0.5),
+      loop: overLoop.get(key) ?? 0,
     });
   }
   const ext = o.outlineWidth * o.cell; // 粉带两端略伸出轮廓，避免出现横切缝
   for (const s of overSegs) {
     svg.push(
-      `<line x1="${s.x1.toFixed(2)}" y1="${s.y1.toFixed(2)}" x2="${s.x2.toFixed(2)}" y2="${s.y2.toFixed(2)}" stroke="${esc(o.colors.outline)}" stroke-width="${outlineW.toFixed(2)}"/>`
+      `<line x1="${s.x1.toFixed(2)}" y1="${s.y1.toFixed(2)}" x2="${s.x2.toFixed(2)}" y2="${s.y2.toFixed(2)}" stroke="${o.colors.outline}" stroke-width="${outlineW.toFixed(2)}"/>`
     );
   }
   for (const s of overSegs) {
@@ -242,7 +248,7 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
     const ux = (s.x2 - s.x1) / len;
     const uy = (s.y2 - s.y1) / len;
     svg.push(
-      `<line x1="${(s.x1 - ux * ext).toFixed(2)}" y1="${(s.y1 - uy * ext).toFixed(2)}" x2="${(s.x2 + ux * ext).toFixed(2)}" y2="${(s.y2 + uy * ext).toFixed(2)}" stroke="url(#ribbon)" stroke-width="${ribbonW.toFixed(2)}"/>`
+      `<line x1="${(s.x1 - ux * ext).toFixed(2)}" y1="${(s.y1 - uy * ext).toFixed(2)}" x2="${(s.x2 + ux * ext).toFixed(2)}" y2="${(s.y2 + uy * ext).toFixed(2)}" stroke="${ribbonOf(s.loop)}" stroke-width="${ribbonW.toFixed(2)}"/>`
     );
     if (o.highlight)
       svg.push(

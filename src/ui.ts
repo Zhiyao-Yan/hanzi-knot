@@ -6,14 +6,12 @@ import { Wall, parseWallKey, wallKey } from './lattice';
 import {
   Bitmap,
   makeBitmap,
-  cloneBitmap,
   getCell,
   setCell,
   bitmapToWalls,
   checkerboardViolations,
   autoFixBitmap,
   openGaps,
-  parityOK,
   fixParity,
   repairToSingleLoop,
   polishGaps,
@@ -21,13 +19,26 @@ import {
   RepairOp,
 } from './repair';
 import { renderSVG, defaultOptions, RenderOptions } from './render';
-import { YAO_N, YAO_WALLS } from './yao';
+import { YAO_N, YAO_WALLS, YAO_ROWS } from './yao';
+
+/** 瑶字位图：由 YAO_ROWS 字面量构建 */
+function yaoBitmap(): Bitmap {
+  const bm = makeBitmap(YAO_N);
+  YAO_ROWS.forEach((row, y) => {
+    [...row].forEach((c, x) => {
+      if (c === '#') setCell(bm, x, y, true);
+    });
+  });
+  return bm;
+}
 
 interface AppState {
   N: number;
   bitmap: Bitmap;
   walls: Set<string>;
   ops: RepairOp[];
+  /** 编辑器模式：cell = 选取格子（翻转占用），wall = 选取墙（单独增删墙） */
+  editMode: 'cell' | 'wall';
 }
 
 const state: AppState = {
@@ -35,7 +46,48 @@ const state: AppState = {
   bitmap: makeBitmap(15),
   walls: new Set(),
   ops: [],
+  editMode: 'cell',
 };
+
+/** 渲染风格预设：常见配色系（马卡龙 / 中国传统色 / 莫兰迪等） */
+interface StylePreset {
+  name: string;
+  colors: { outline: string; ribbonA: string; ribbonB: string; background: string; frame: string };
+  /** 环数 >1 时的逐环区分色，与风格同一色系 */
+  loopColors: string[];
+}
+const STYLE_PRESETS: StylePreset[] = [
+  {
+    name: '马卡龙',
+    colors: { outline: 'rgb(118, 83, 156)', ribbonA: 'rgb(242, 155, 194)', ribbonB: 'rgb(244, 187, 215)', background: 'rgb(255, 253, 254)', frame: 'rgb(192, 230, 242)' },
+    loopColors: ['rgb(242, 155, 194)', 'rgb(148, 120, 196)', 'rgb(126, 192, 230)', 'rgb(247, 202, 136)', 'rgb(154, 205, 158)', 'rgb(228, 147, 124)'],
+  },
+  {
+    name: '青花瓷',
+    colors: { outline: 'rgb(0, 52, 114)', ribbonA: 'rgb(23, 124, 176)', ribbonB: 'rgb(143, 193, 217)', background: 'rgb(248, 251, 253)', frame: 'rgb(184, 217, 232)' },
+    loopColors: ['rgb(23, 124, 176)', 'rgb(75, 92, 196)', 'rgb(102, 180, 226)', 'rgb(46, 78, 126)', 'rgb(22, 169, 169)', 'rgb(140, 158, 206)'],
+  },
+  {
+    name: '朱砂红',
+    colors: { outline: 'rgb(124, 24, 35)', ribbonA: 'rgb(195, 39, 43)', ribbonB: 'rgb(240, 161, 132)', background: 'rgb(253, 246, 236)', frame: 'rgb(240, 214, 149)' },
+    loopColors: ['rgb(195, 39, 43)', 'rgb(240, 124, 64)', 'rgb(158, 16, 64)', 'rgb(230, 180, 84)', 'rgb(133, 66, 32)', 'rgb(240, 161, 132)'],
+  },
+  {
+    name: '莫兰迪',
+    colors: { outline: 'rgb(107, 122, 104)', ribbonA: 'rgb(150, 164, 139)', ribbonB: 'rgb(207, 216, 205)', background: 'rgb(247, 246, 242)', frame: 'rgb(216, 206, 184)' },
+    loopColors: ['rgb(150, 164, 139)', 'rgb(178, 150, 158)', 'rgb(139, 158, 173)', 'rgb(196, 178, 142)', 'rgb(120, 132, 120)', 'rgb(180, 166, 190)'],
+  },
+  {
+    name: '翡翠',
+    colors: { outline: 'rgb(47, 79, 67)', ribbonA: 'rgb(62, 180, 137)', ribbonB: 'rgb(159, 216, 192)', background: 'rgb(244, 250, 247)', frame: 'rgb(191, 227, 210)' },
+    loopColors: ['rgb(62, 180, 137)', 'rgb(30, 120, 96)', 'rgb(140, 200, 120)', 'rgb(0, 150, 136)', 'rgb(190, 168, 90)', 'rgb(96, 178, 178)'],
+  },
+  {
+    name: '墨玉鎏金',
+    colors: { outline: 'rgb(212, 175, 55)', ribbonA: 'rgb(230, 200, 110)', ribbonB: 'rgb(245, 230, 184)', background: 'rgb(29, 43, 58)', frame: 'rgb(66, 80, 102)' },
+    loopColors: ['rgb(230, 200, 110)', 'rgb(200, 205, 215)', 'rgb(214, 140, 90)', 'rgb(120, 200, 170)', 'rgb(140, 180, 225)', 'rgb(225, 150, 150)'],
+  },
+];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -95,13 +147,8 @@ function rasterizeChar(ch: string, font: string, N: number, threshold: number): 
 // ---------- 像素编辑器 ----------
 
 function renderEditor(): void {
-  const { N, bitmap, walls } = state;
+  const { N, bitmap, walls, editMode } = state;
   const derived = new Set(bitmapToWalls(bitmap).map(wallKey));
-  const viols = checkerboardViolations(bitmap);
-  const badCells = new Set<number>();
-  for (const [x, y] of viols)
-    for (const [cx, cy] of [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]])
-      if (getCell(bitmap, cx, cy)) badCells.add(cy * N + cx);
 
   const parts: string[] = [];
   parts.push(`<svg viewBox="-0.2 -0.2 ${N + 0.4} ${N + 0.4}" id="editor-svg">`);
@@ -109,15 +156,14 @@ function renderEditor(): void {
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const occ = getCell(bitmap, x, y);
-      const bad = badCells.has(y * N + x);
-      const fill = bad ? 'rgba(220,60,60,0.85)' : occ ? 'rgba(196,160,226,0.9)' : 'rgba(240,236,246,0.6)';
+      const fill = occ ? 'rgba(196,160,226,0.9)' : 'rgba(240,236,246,0.6)';
       parts.push(
         `<rect data-x="${x}" data-y="${y}" x="${x + 0.04}" y="${y + 0.04}" width="0.92" height="0.92" rx="0.12" fill="${fill}"/>`
       );
     }
   // 安全区
   parts.push(
-    `<rect x="1" y="1" width="${N - 2}" height="${N - 2}" fill="none" stroke="rgba(192,230,242,0.9)" stroke-width="0.08" stroke-dasharray="0.3 0.2"/>`
+    `<rect x="1" y="1" width="${N - 2}" height="${N - 2}" fill="none" stroke="rgba(192,230,242,0.9)" stroke-width="0.08" stroke-dasharray="0.3 0.2" pointer-events="none"/>`
   );
   // 墙图叠加：实墙紫、缺口粉虚线、额外墙（延长等）蓝
   const wallLine = (w: Wall) =>
@@ -128,20 +174,44 @@ function renderEditor(): void {
     const w = parseWallKey(k);
     const extra = !derived.has(k);
     parts.push(
-      `<line ${wallLine(w)} stroke="${extra ? 'rgb(64,150,200)' : 'rgb(118,83,156)'}" stroke-width="0.14" stroke-linecap="round"/>`
+      `<line ${wallLine(w)} stroke="${extra ? 'rgb(64,150,200)' : 'rgb(118,83,156)'}" stroke-width="0.14" stroke-linecap="round" pointer-events="none"/>`
     );
   }
   for (const k of derived)
     if (!walls.has(k)) {
       parts.push(
-        `<line ${wallLine(parseWallKey(k))} stroke="rgb(242,155,194)" stroke-width="0.12" stroke-dasharray="0.18 0.14" stroke-linecap="round"/>`
+        `<line ${wallLine(parseWallKey(k))} stroke="rgb(242,155,194)" stroke-width="0.12" stroke-dasharray="0.18 0.14" stroke-linecap="round" pointer-events="none"/>`
       );
     }
+  // 选取墙模式：为全部内部墙槽位铺透明点击热区
+  if (editMode === 'wall') {
+    const hot = (w: Wall) =>
+      parts.push(
+        `<line ${wallLine(w)} data-wt="${w.t}" data-wa="${w.a}" data-wb="${w.b}" stroke="rgba(0,0,0,0)" stroke-width="0.34" stroke-linecap="round" pointer-events="stroke" cursor="pointer"/>`
+      );
+    for (let a = 1; a <= N - 1; a++) for (let b = 0; b <= N - 1; b++) hot({ t: 'V', a, b });
+    for (let a = 0; a <= N - 1; a++) for (let b = 1; b <= N - 1; b++) hot({ t: 'H', a, b });
+  }
   parts.push('</svg>');
   $('editor').innerHTML = parts.join('');
   const svg = document.getElementById('editor-svg')!;
   svg.addEventListener('click', (ev) => {
     const t = ev.target as SVGElement;
+    if (state.editMode === 'wall') {
+      const wt = t.getAttribute('data-wt');
+      if (wt === null) return;
+      const w: Wall = { t: wt as Wall['t'], a: +t.getAttribute('data-wa')!, b: +t.getAttribute('data-wb')! };
+      const k = wallKey(w);
+      if (state.walls.has(k)) {
+        state.walls.delete(k);
+        message(`已删墙 ${k}`);
+      } else {
+        state.walls.add(k);
+        message(`已加墙 ${k}`);
+      }
+      refresh();
+      return;
+    }
     const xs = t.getAttribute('data-x');
     const ys = t.getAttribute('data-y');
     if (xs === null || ys === null) return;
@@ -168,58 +238,48 @@ function resetWallsFromBitmap(reason: string): void {
 
 function refreshStats(): void {
   const s = computeStats(state.N, state.walls, state.bitmap);
-  const viols = checkerboardViolations(state.bitmap).length;
   const cell = (label: string, value: string | number, cls = '') =>
     `<div class="stat ${cls}"><b>${value}</b>${label}</div>`;
   $('stats').innerHTML = [
     cell('墙数', s.wallCount),
-    cell('轮廓数', s.contourCount),
     cell('缺口数', s.gapCount),
-    cell('奇偶校验', s.parityOK ? '✓ 通过' : '✗ 不符', s.parityOK ? 'good' : 'bad'),
     cell('当前环数', s.loops, s.loops === 1 ? 'good' : 'bad'),
-    cell('最长环', s.maxLen),
-    cell('最短环', s.minLen),
-    cell('位图违规', viols, viols === 0 ? 'good' : 'bad'),
   ].join('');
   const ol = $('ops-list');
-  ol.innerHTML = state.ops
-    .map((op, k) => `<li>[${op.kind}] ${op.label}${k === state.ops.length - 1 ? ' <em>(可撤销)</em>' : ''}</li>`)
-    .join('');
+  ol.innerHTML = state.ops.map((op) => `<li>[${op.kind}] ${op.label}</li>`).join('');
 }
 
-function undoLastOp(): void {
-  const op = state.ops.pop();
-  if (!op) {
-    message('没有可撤销的操作');
-    return;
-  }
-  for (const w of op.added) state.walls.delete(wallKey(w));
-  for (const w of op.removed) state.walls.add(wallKey(w));
-  if (op.kind === 'flip' && op.cell) {
-    setCell(state.bitmap, op.cell[0], op.cell[1], !getCell(state.bitmap, op.cell[0], op.cell[1]));
-  }
-  message(`已撤销：${op.label}`);
+/** 长计算的进行中提示：禁用按钮、显示状态，让浏览器先重绘再开算 */
+function runBusy(label: string, fn: () => void): void {
+  const status = $('repair-status');
+  const btns = [$('btn-repair'), $('btn-polish')] as HTMLButtonElement[];
+  const busyText = `${label}进行中…`;
+  status.textContent = busyText;
+  btns.forEach((b) => (b.disabled = true));
+  setTimeout(() => {
+    try {
+      fn();
+    } finally {
+      btns.forEach((b) => (b.disabled = false));
+      // fn 内若已写完成信息则保留，否则清掉进行中提示
+      if (status.textContent === busyText) status.textContent = '';
+    }
+  }, 30);
 }
 
 // ---------- 渲染预览 ----------
 
 function currentRenderOptions(): Partial<RenderOptions> {
-  const hexToRgb = (hex: string) => {
-    const v = parseInt(hex.slice(1), 16);
-    return `rgb(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255})`;
-  };
-  const pinkA = ($('opt-color-a') as HTMLInputElement).value;
+  const idx = +($('opt-style') as HTMLSelectElement).value || 0;
+  const preset = STYLE_PRESETS[idx] ?? STYLE_PRESETS[0];
   return {
     ribbonWidth: +($('opt-ribbon') as HTMLInputElement).value,
     filletRadius: +($('opt-fillet') as HTMLInputElement).value,
     showWalls: ($('opt-walls') as HTMLInputElement).checked,
     invertWeave: ($('opt-invert') as HTMLInputElement).checked,
     highlight: ($('opt-highlight') as HTMLInputElement).checked,
-    colors: {
-      ...defaultOptions.colors,
-      ribbonA: hexToRgb(pinkA),
-      outline: hexToRgb(($('opt-color-outline') as HTMLInputElement).value),
-    },
+    colors: { ...defaultOptions.colors, ...preset.colors },
+    loopColors: preset.loopColors,
   };
 }
 
@@ -242,7 +302,7 @@ function refresh(): void {
 }
 
 function message(text: string): void {
-  $('export-msg').textContent = text;
+  $('repair-status').textContent = text;
 }
 
 // ---------- URL hash 持久化 ----------
@@ -310,14 +370,37 @@ function exportPNG(scale: number): void {
 // ---------- 初始化与事件绑定 ----------
 
 export function init(): void {
-  // N 选择：奇数 9–25
+  // N 选择：奇数 15–31
   const nSel = $('n-select') as HTMLSelectElement;
-  for (let n = 9; n <= 25; n += 2) {
+  for (let n = 15; n <= 31; n += 2) {
     const o = document.createElement('option');
     o.value = String(n);
     o.textContent = `N = ${n}`;
     if (n === 15) o.selected = true;
     nSel.appendChild(o);
+  }
+
+  // 渲染风格选择
+  const styleSel = $('opt-style') as HTMLSelectElement;
+  STYLE_PRESETS.forEach((p, k) => {
+    const o = document.createElement('option');
+    o.value = String(k);
+    o.textContent = p.name;
+    styleSel.appendChild(o);
+  });
+
+  // 笔画粗细数值实时显示
+  const thickInput = $('thickness') as HTMLInputElement;
+  thickInput.addEventListener('input', () => {
+    $('thickness-val').textContent = (+thickInput.value).toFixed(2);
+  });
+
+  // 编辑器模式切换
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="edit-mode"]')) {
+    radio.addEventListener('change', () => {
+      state.editMode = radio.value as 'cell' | 'wall';
+      renderEditor();
+    });
   }
 
   $('btn-rasterize').addEventListener('click', async () => {
@@ -326,94 +409,69 @@ export function init(): void {
     await document.fonts.ready;
     state.N = +nSel.value;
     const font = ($('font-select') as HTMLSelectElement).value;
-    const threshold = +($('threshold') as HTMLInputElement).value;
+    // 粗细越大 ⇒ 判定占用所需的墨迹覆盖率越低 ⇒ 笔画越粗
+    const threshold = 1 - +thickInput.value;
     state.bitmap = rasterizeChar([...ch][0], font, state.N, threshold);
     resetWallsFromBitmap('栅格化');
-    message('已栅格化 — 15×15 下自动效果通常需要手工润色，请在编辑器里修字形');
+    message('已栅格化 — 自动效果通常需要手工润色，请在编辑器里修字形');
     refresh();
   });
 
   $('btn-load-yao').addEventListener('click', () => {
     state.N = YAO_N;
     nSel.value = String(YAO_N);
-    state.bitmap = makeBitmap(YAO_N);
+    state.bitmap = yaoBitmap();
     state.walls = new Set(YAO_WALLS.map(wallKey));
     state.ops = [];
-    message('已载入瑶字黄金墙图（134 墙，单环 900）');
-    refresh();
-  });
-
-  $('btn-autofix').addEventListener('click', () => {
-    const { fixed, changed } = autoFixBitmap(state.bitmap);
-    state.bitmap = fixed;
-    resetWallsFromBitmap('位图约束修复');
-    message(`已修复位图约束，改动 ${changed.length} 格`);
-    refresh();
-  });
-
-  $('btn-gaps').addEventListener('click', () => {
-    const walls = [...state.walls].map(parseWallKey);
-    const { kept, gaps } = openGaps(state.N, walls);
-    if (gaps.length === 0) return message('墙图无闭圈，无需开缺口');
-    state.walls = new Set(kept.map(wallKey));
-    state.ops.push({ kind: 'gap', label: `开 ${gaps.length} 个缺口`, added: [], removed: gaps });
-    message(`已开 ${gaps.length} 个缺口（每个独立圈一条非森林边）`);
-    refresh();
-  });
-
-  $('btn-parity').addEventListener('click', () => {
-    if (parityOK(state.N, state.walls.size)) {
-      message(`奇偶校验通过：环数 ≡ N + 墙数 (mod 2) ⇒ 单环可达`);
-    } else {
-      const removed = fixParity(state.N, state.walls);
-      if (removed) {
-        state.ops.push({ kind: 'parity', label: `奇偶修正：删 ${wallKey(removed)}`, added: [], removed: [removed] });
-        message(`奇偶不符 — 已删除一条端点墙 ${wallKey(removed)} 修正`);
-      } else {
-        message('奇偶不符且找不到可删的端点墙，请先开缺口');
-      }
-    }
+    message('已载入瑶字手工案例（134 墙，单环 900）');
     refresh();
   });
 
   $('btn-repair').addEventListener('click', () => {
-    // 完整链条：开缺口 → 奇偶 → 修复
-    let walls = [...state.walls].map(parseWallKey);
-    const { kept, gaps } = openGaps(state.N, walls);
-    if (gaps.length > 0) {
-      state.walls = new Set(kept.map(wallKey));
-      state.ops.push({ kind: 'gap', label: `开 ${gaps.length} 个缺口`, added: [], removed: gaps });
-    }
-    const removed = fixParity(state.N, state.walls);
-    if (removed)
-      state.ops.push({ kind: 'parity', label: `奇偶修正：删 ${wallKey(removed)}`, added: [], removed: [removed] });
-    const result = repairToSingleLoop(state.N, [...state.walls].map(parseWallKey), state.bitmap);
-    state.walls = result.walls;
-    if (result.bitmap) state.bitmap = result.bitmap;
-    state.ops.push(...result.ops);
-    if (result.failure) {
-      message(`修复失败：${result.failure}（当前环数 ${result.loops}）`);
-    } else {
-      message(
-        `已修复为单环 ✓ 共 ${result.ops.length} 步（追踪 ${result.traceCount} 次，翻转 ${result.flipCount} 次）`
-      );
-    }
-    refresh();
+    // 一笔画完整链条：位图约束修复 → 开缺口 → 奇偶修正 → 单环修复
+    runBusy('一笔画', () => {
+      // 已是单环（如瑶字手工案例）就不动墙图
+      if (computeStats(state.N, state.walls, state.bitmap).loops === 1) {
+        message('已经是单环 ✓');
+        refresh();
+        return;
+      }
+      if (checkerboardViolations(state.bitmap).length > 0) {
+        const { fixed, changed } = autoFixBitmap(state.bitmap);
+        state.bitmap = fixed;
+        resetWallsFromBitmap(`位图约束修复（${changed.length} 格）`);
+      }
+      const { kept, gaps } = openGaps(state.N, [...state.walls].map(parseWallKey));
+      if (gaps.length > 0) {
+        state.walls = new Set(kept.map(wallKey));
+        state.ops.push({ kind: 'gap', label: `开 ${gaps.length} 个缺口`, added: [], removed: gaps });
+      }
+      const removed = fixParity(state.N, state.walls);
+      if (removed)
+        state.ops.push({ kind: 'parity', label: `奇偶修正：删 ${wallKey(removed)}`, added: [], removed: [removed] });
+      const result = repairToSingleLoop(state.N, [...state.walls].map(parseWallKey), state.bitmap);
+      state.walls = result.walls;
+      if (result.bitmap) state.bitmap = result.bitmap;
+      state.ops.push(...result.ops);
+      if (result.failure) {
+        message(`一笔画失败：${result.failure}（当前环数 ${result.loops}）`);
+      } else {
+        message(`一笔画完成 ✓ 共 ${result.ops.length} 步`);
+      }
+      refresh();
+    });
   });
 
   $('btn-polish').addEventListener('click', () => {
-    const ops = polishGaps(state.N, state.walls, state.bitmap);
-    state.ops.push(...ops);
-    message(ops.length > 0 ? `已滑动 ${ops.length} 次缺口至轮廓右下侧` : '缺口已在最佳位置');
-    refresh();
+    runBusy('边缘优化', () => {
+      const ops = polishGaps(state.N, state.walls, state.bitmap);
+      state.ops.push(...ops);
+      message(ops.length > 0 ? `边缘优化完成：滑动 ${ops.length} 次缺口至轮廓右下侧` : '缺口已在最佳位置');
+      refresh();
+    });
   });
 
-  $('btn-undo').addEventListener('click', () => {
-    undoLastOp();
-    refresh();
-  });
-
-  for (const id of ['opt-ribbon', 'opt-fillet', 'opt-color-a', 'opt-color-outline', 'opt-walls', 'opt-invert', 'opt-highlight']) {
+  for (const id of ['opt-ribbon', 'opt-fillet', 'opt-style', 'opt-walls', 'opt-invert', 'opt-highlight']) {
     $(id).addEventListener('input', renderPreview);
   }
 
@@ -428,9 +486,10 @@ export function init(): void {
     message('分享链接已复制到剪贴板');
   });
 
-  // 启动：hash 恢复，否则载入瑶字样例
+  // 启动：hash 恢复，否则载入瑶字手工案例
   if (!loadHash()) {
     state.N = YAO_N;
+    state.bitmap = yaoBitmap();
     state.walls = new Set(YAO_WALLS.map(wallKey));
   }
   ($('n-select') as HTMLSelectElement).value = String(state.N);

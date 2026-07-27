@@ -26,12 +26,6 @@ export function wallToCrossing(w: Wall): [number, number] {
   return w.t === 'V' ? [2 * w.a, 2 * w.b + 1] : [2 * w.a + 1, 2 * w.b];
 }
 
-/** 交叉点 (i,j)（i+j 奇、内部）→ 对应墙槽位 */
-export function crossingToWall(i: number, j: number): Wall {
-  if (i % 2 === 0) return { t: 'V', a: i / 2, b: (j - 1) / 2 };
-  return { t: 'H', a: (i - 1) / 2, b: j / 2 };
-}
-
 export function isValidWall(N: number, w: Wall): boolean {
   if (w.t === 'V') return w.a >= 1 && w.a <= N - 1 && w.b >= 0 && w.b <= N - 1;
   return w.a >= 0 && w.a <= N - 1 && w.b >= 1 && w.b <= N - 1;
@@ -110,7 +104,6 @@ export interface TraceResult {
 /** 全图追踪：返回环数、长度分布与无向环编号 */
 export function trace(N: number, walls: Iterable<Wall>): TraceResult {
   const W = buildWallMap(N, walls);
-  const M = 2 * N + 1;
   // 收集全部合法状态
   const states: number[] = [];
   for (let i = 0; i <= 2 * N; i++)

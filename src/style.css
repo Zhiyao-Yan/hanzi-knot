@@ -24,7 +24,14 @@ body {
   color: var(--purple);
   letter-spacing: 0.1em;
 }
-#app-header .sub { color: #9a7fb8; margin: 0.3rem 0 0; font-size: 0.9rem; }
+#app-header .sub {
+  color: #9a7fb8;
+  margin: 0.5rem auto 0;
+  font-size: 0.9rem;
+  max-width: 42em;
+  line-height: 1.7;
+  padding: 0 1rem;
+}
 
 #app {
   display: grid;

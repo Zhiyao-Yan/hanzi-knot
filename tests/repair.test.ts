@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { Wall, trace, parseWallKey, wallKey } from '../src/lattice';
+import { trace, parseWallKey, wallKey } from '../src/lattice';
 import {
   makeBitmap,
   setCell,
-  getCell,
   bitmapToWalls,
   checkerboardViolations,
   autoFixBitmap,
@@ -11,7 +10,6 @@ import {
   parityOK,
   pipeline,
   polishGaps,
-  cloneBitmap,
   Bitmap,
 } from '../src/repair';
 import { rng } from './helpers';

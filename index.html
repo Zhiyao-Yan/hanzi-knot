@@ -9,7 +9,8 @@
 <body>
   <header id="app-header">
     <h1>汉字凯尔特结生成器</h1>
-    <p class="sub">输入汉字 → 空心字位图 → mirror-curve 墙图 → 单环修复 → 粉紫凯尔特结</p>
+    <p class="sub">凯尔特结由一条连续不断的线条交叉、环绕而成，没有起点和终点，象征着永恒。<br />
+      绳带每遇到一堵"墙"就会转折，墙的排布构成了图案。输入一个汉字，点击「一笔画」，你就会得到一根绳带编成的汉字凯尔特结；你也可以自行调整轮廓和墙，决定它由几根绳带构成。</p>
   </header>
   <main id="app">
     <section class="panel" id="panel-input">
@@ -24,27 +25,29 @@
         </select>
         <select id="n-select" aria-label="网格尺寸"></select>
         <button id="btn-rasterize" class="primary">栅格化</button>
-        <button id="btn-load-yao" title="载入瑶字黄金墙图">载入瑶字样例</button>
+        <button id="btn-load-yao" title="载入手工调校的瑶字墙图与位图">瑶字手工案例</button>
       </div>
       <div class="row">
-        <label>阈值 <input id="threshold" type="range" min="0.1" max="0.7" step="0.05" value="0.35" /></label>
-        <button id="btn-autofix">修复位图约束</button>
+        <label>笔画粗细 <input id="thickness" type="range" min="0.30" max="0.90" step="0.01" value="0.65" />
+          <output id="thickness-val">0.65</output></label>
       </div>
     </section>
 
     <section class="panel" id="panel-editor">
-      <h2>2 · 像素编辑器 <span class="hint">点击翻转格子；红色 = 棋盘角违规</span></h2>
+      <h2>2 · 像素编辑器</h2>
+      <div class="row">
+        <label><input type="radio" name="edit-mode" value="cell" checked /> 选取格子</label>
+        <label><input type="radio" name="edit-mode" value="wall" /> 选取墙</label>
+      </div>
       <div id="editor"></div>
     </section>
 
     <section class="panel" id="panel-control">
       <h2>3 · 修复控制</h2>
       <div class="row">
-        <button id="btn-gaps">开缺口</button>
-        <button id="btn-parity">奇偶检查</button>
-        <button id="btn-repair" class="primary">一键修复为单环</button>
-        <button id="btn-polish">抛光缺口</button>
-        <button id="btn-undo">撤销上一步</button>
+        <button id="btn-repair" class="primary">一笔画</button>
+        <button id="btn-polish">边缘优化</button>
+        <span id="repair-status" class="hint"></span>
       </div>
       <div id="stats" class="stats"></div>
       <details open>
@@ -58,8 +61,7 @@
       <div class="row">
         <label>绸带宽 <input id="opt-ribbon" type="range" min="0.2" max="0.55" step="0.01" value="0.38" /></label>
         <label>圆角 <input id="opt-fillet" type="range" min="0.1" max="0.5" step="0.02" value="0.34" /></label>
-        <label>绸带色 <input id="opt-color-a" type="color" value="#f29bc2" /></label>
-        <label>轮廓色 <input id="opt-color-outline" type="color" value="#76539c" /></label>
+        <label>渲染风格 <select id="opt-style" aria-label="渲染风格"></select></label>
         <label><input id="opt-walls" type="checkbox" /> 墙图叠加</label>
         <label><input id="opt-invert" type="checkbox" /> 编织取反</label>
         <label><input id="opt-highlight" type="checkbox" checked /> 高光</label>
@@ -70,12 +72,11 @@
     <section class="panel" id="panel-export">
       <h2>5 · 导出</h2>
       <div class="row">
-        <button id="btn-svg">下载 SVG</button>
-        <button id="btn-png2">PNG ×2</button>
-        <button id="btn-png4">PNG ×4</button>
+        <button id="btn-svg">SVG</button>
+        <button id="btn-png2">PNG 高清</button>
+        <button id="btn-png4">PNG 超清</button>
         <button id="btn-share">复制分享链接</button>
       </div>
-      <p id="export-msg" class="hint"></p>
     </section>
   </main>
   <footer>

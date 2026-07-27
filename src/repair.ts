@@ -8,7 +8,6 @@
 
 import {
   Wall,
-  WallType,
   wallKey,
   parseWallKey,
   wallToCrossing,
@@ -292,7 +291,7 @@ export function fixParity(N: number, walls: Set<string>): Wall | null {
 
 // ---------- 单环修复 ----------
 
-export type OpKind = 'extend' | 'fill' | 'retract' | 'flip' | 'gap' | 'parity';
+export type OpKind = 'open' | 'extend' | 'fill' | 'retract' | 'bridge' | 'flip' | 'gap' | 'parity';
 
 export interface RepairOp {
   kind: OpKind;
@@ -345,6 +344,13 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
   }
   const cands: Candidate[] = [];
   const seen = new Set<string>();
+  // 0：开口——删任意中段墙（保留字形首选：轮廓只多一个缺口，绳带穿过去，
+  //    字形轮廓不变；删墙必保森林与度数约束，无需其他检查）
+  for (const w of list) {
+    const [[x1, y1], [x2, y2]] = wallEndpoints(w);
+    const leaf = dOf(x1, y1) === 1 || dOf(x2, y2) === 1;
+    if (!leaf) cands.push({ kind: 'remove', opKind: 'open', wall: w, cost: 1 });
+  }
   // a：笔画端点共线延长 1 格（远端格点必须无墙 ⇒ 无新圈、度数 ≤2）
   for (const w of list) {
     const [[x1, y1], [x2, y2]] = wallEndpoints(w);
@@ -362,7 +368,7 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
       if (walls.has(k) || seen.has(k)) continue;
       if (dOf(fx, fy) !== 0) continue;
       seen.add(k);
-      cands.push({ kind: 'add', opKind: 'extend', wall: ext, cost: 1 });
+      cands.push({ kind: 'add', opKind: 'extend', wall: ext, cost: 3 });
     }
   }
   // b：一般单墙填充（含内孔边）：两端点度 ≤1 且不成圈；若有位图则要求贴着字形
@@ -383,7 +389,7 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
     }
     if (d1 === 0 && d2 === 0) return; // 悬空孤墙不要
     seen.add(k);
-    cands.push({ kind: 'add', opKind: 'fill', wall: w, cost: 2 });
+    cands.push({ kind: 'add', opKind: 'fill', wall: w, cost: 4 });
   };
   for (let a = 1; a <= N - 1; a++) for (let b = 0; b <= N - 1; b++) tryAdd({ t: 'V', a, b });
   for (let a = 0; a <= N - 1; a++) for (let b = 1; b <= N - 1; b++) tryAdd({ t: 'H', a, b });
@@ -391,9 +397,37 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
   for (const w of list) {
     const [[x1, y1], [x2, y2]] = wallEndpoints(w);
     if (dOf(x1, y1) === 1 || dOf(x2, y2) === 1) {
-      cands.push({ kind: 'remove', opKind: 'retract', wall: w, cost: 3 });
+      cands.push({ kind: 'remove', opKind: 'retract', wall: w, cost: 2 });
     }
   }
+  // e：兜底桥接墙——放开贴字形与悬空限制，仅保住度数 ≤2 与无圈。
+  // 离字形近的便宜（cost 5），远的最贵（cost 6），只在前面各档都合并不动时才会被用到。
+  const nearGlyph = (w: Wall): boolean => {
+    if (!bitmap) return true;
+    const flank: [number, number][] =
+      w.t === 'V' ? [[w.a - 1, w.b], [w.a, w.b]] : [[w.a, w.b - 1], [w.a, w.b]];
+    return flank.some(
+      ([cx, cy]) =>
+        getCell(bitmap, cx, cy) ||
+        getCell(bitmap, cx - 1, cy) ||
+        getCell(bitmap, cx + 1, cy) ||
+        getCell(bitmap, cx, cy - 1) ||
+        getCell(bitmap, cx, cy + 1)
+    );
+  };
+  const tryBridge = (w: Wall) => {
+    const k = wallKey(w);
+    if (walls.has(k) || seen.has(k)) return;
+    const [[x1, y1], [x2, y2]] = wallEndpoints(w);
+    const d1 = dOf(x1, y1);
+    const d2 = dOf(x2, y2);
+    if (d1 > 1 || d2 > 1) return;
+    if (d1 > 0 && d2 > 0 && find(pointKey(N, x1, y1)) === find(pointKey(N, x2, y2))) return;
+    seen.add(k);
+    cands.push({ kind: 'add', opKind: 'bridge', wall: w, cost: nearGlyph(w) ? 5 : 6 });
+  };
+  for (let a = 1; a <= N - 1; a++) for (let b = 0; b <= N - 1; b++) tryBridge({ t: 'V', a, b });
+  for (let a = 0; a <= N - 1; a++) for (let b = 1; b <= N - 1; b++) tryBridge({ t: 'H', a, b });
   cands.sort((p, q) => p.cost - q.cost);
   return cands;
 }
@@ -410,15 +444,30 @@ function passageStates(N: number, w: Wall, walled: boolean): [number, number] {
   return [encodeState(N, i, j, 1, 1), encodeState(N, i, j, 1, -1)];
 }
 
-/** d 类：贴着笔画的单格翻转候选 */
+/** 墙集签名：用于翻转循环的状态去重（防振荡） */
+export const wallSetSignature = (walls: Set<string>): string => [...walls].sort().join('|');
+
+/**
+ * d 类：贴着笔画的单格翻转候选。
+ * seenSigs 里出现过的墙集状态直接跳过（防止翻回旧状态死循环）；
+ * 候选之间用试探性追踪比较翻转后的环数，选环数最少者（试探不计入承诺追踪数）。
+ */
 function findFlip(
   N: number,
   walls: Set<string>,
-  bitmap: Bitmap
-): { cell: [number, number]; added: Wall[]; removed: Wall[] } | null {
+  bitmap: Bitmap,
+  seenSigs: Set<string>
+): { cell: [number, number]; added: Wall[]; removed: Wall[]; sig: string } | null {
   const comps = occupiedComponents(bitmap);
   const holes = holeCount(bitmap);
-  let best: { cell: [number, number]; added: Wall[]; removed: Wall[]; cost: number } | null = null;
+  let best: {
+    cell: [number, number];
+    added: Wall[];
+    removed: Wall[];
+    sig: string;
+    loopsAfter: number;
+    cost: number;
+  } | null = null;
   for (let x = 1; x <= N - 2; x++)
     for (let y = 1; y <= N - 2; y++) {
       // 只考虑贴着字形的格子
@@ -429,11 +478,14 @@ function findFlip(
         getCell(bitmap, x, y - 1) ||
         getCell(bitmap, x, y + 1);
       if (!nearGlyph) continue;
+      const adding = !getCell(bitmap, x, y);
       const bm2 = cloneBitmap(bitmap);
-      setCell(bm2, x, y, !getCell(bitmap, x, y));
+      setCell(bm2, x, y, adding);
       if (checkerboardViolations(bm2).length > 0) continue;
       if (occupiedComponents(bm2) > comps) continue;
       if (holeCount(bm2) > holes) continue;
+      // 反融合：加格不得合并笔画（连通块数减少）或吞掉孔洞——那正是"糊成一团"
+      if (adding && (occupiedComponents(bm2) < comps || holeCount(bm2) < holes)) continue;
       // 翻转即切换该格 4 条边界边
       const edges: Wall[] = (
         [
@@ -468,10 +520,14 @@ function findFlip(
         }
       if (!ok) continue;
       if (wallGraphStats(N, nl).beta1 > 0) continue;
+      const sig = wallSetSignature(next);
+      if (seenSigs.has(sig)) continue; // 回到旧状态 ⇒ 必然振荡，跳过
+      const loopsAfter = trace(N, nl).count;
       const cost = added.length * 10 + removed.length;
-      if (!best || cost < best.cost) best = { cell: [x, y], added, removed, cost };
+      if (!best || loopsAfter < best.loopsAfter || (loopsAfter === best.loopsAfter && cost < best.cost))
+        best = { cell: [x, y], added, removed, sig, loopsAfter, cost };
     }
-  return best ? { cell: best.cell, added: best.added, removed: best.removed } : null;
+  return best ? { cell: best.cell, added: best.added, removed: best.removed, sig: best.sig } : null;
 }
 
 /**
@@ -482,7 +538,7 @@ export function repairToSingleLoop(
   N: number,
   initialWalls: Iterable<Wall>,
   bitmap?: Bitmap,
-  maxFlips = 60
+  maxFlips = 200
 ): RepairResult {
   const walls = new Set<string>([...initialWalls].map(wallKey));
   const bm = bitmap ? cloneBitmap(bitmap) : undefined;
@@ -510,14 +566,16 @@ export function repairToSingleLoop(
         else walls.delete(wallKey(c.wall));
         uf.union(l1, l2);
         loops--;
+        const labels: Record<string, string> = {
+          open: '开口',
+          extend: '延长',
+          fill: '填充',
+          retract: '回缩',
+          bridge: '桥接',
+        };
         ops.push({
           kind: c.opKind,
-          label:
-            c.opKind === 'extend'
-              ? `延长 ${wallKey(c.wall)}`
-              : c.opKind === 'fill'
-                ? `填充 ${wallKey(c.wall)}`
-                : `回缩 ${wallKey(c.wall)}`,
+          label: `${labels[c.opKind] ?? c.opKind} ${wallKey(c.wall)}`,
           added: c.kind === 'add' ? [c.wall] : [],
           removed: c.kind === 'remove' ? [c.wall] : [],
         });
@@ -528,8 +586,11 @@ export function repairToSingleLoop(
     }
   };
 
+  const seenSigs = new Set<string>([wallSetSignature(walls)]);
+
   mergePass();
   while (loops > 1) {
+    seenSigs.add(wallSetSignature(walls));
     if (!bm) {
       return {
         walls,
@@ -552,7 +613,7 @@ export function repairToSingleLoop(
         failure: `d 类翻转超过上限 ${maxFlips} 次仍未收敛`,
       };
     }
-    const flip = findFlip(N, walls, bm);
+    const flip = findFlip(N, walls, bm, seenSigs);
     if (!flip) {
       return {
         walls,
@@ -561,12 +622,13 @@ export function repairToSingleLoop(
         loops,
         traceCount,
         flipCount,
-        failure: '白名单与合法翻转候选均耗尽',
+        failure: '白名单与合法翻转候选均耗尽（含状态去重）',
       };
     }
     setCell(bm, flip.cell[0], flip.cell[1], !getCell(bm, flip.cell[0], flip.cell[1]));
     for (const w of flip.added) walls.add(wallKey(w));
     for (const w of flip.removed) walls.delete(wallKey(w));
+    seenSigs.add(flip.sig);
     ops.push({
       kind: 'flip',
       label: `翻转格 (${flip.cell[0]},${flip.cell[1]})`,
@@ -650,31 +712,17 @@ export function polishGaps(N: number, walls: Set<string>, bitmap: Bitmap): Repai
 
 export interface Stats {
   wallCount: number;
-  contourCount: number;
   gapCount: number;
-  parityOK: boolean;
   loops: number;
-  maxLen: number;
-  minLen: number;
 }
 
 export function computeStats(N: number, walls: Set<string>, bitmap?: Bitmap): Stats {
-  const list = [...walls].map(parseWallKey);
-  const tr = trace(N, list);
-  const { components } = wallGraphStats(N, list);
+  const tr = trace(N, [...walls].map(parseWallKey));
   let gapCount = 0;
   if (bitmap) {
     for (const k of bitmapToWalls(bitmap).map(wallKey)) if (!walls.has(k)) gapCount++;
   }
-  return {
-    wallCount: walls.size,
-    contourCount: components,
-    gapCount,
-    parityOK: parityOK(N, walls.size),
-    loops: tr.count,
-    maxLen: tr.lengths[0] ?? 0,
-    minLen: tr.lengths[tr.lengths.length - 1] ?? 0,
-  };
+  return { wallCount: walls.size, gapCount, loops: tr.count };
 }
 
 /** 完整管线：位图 → 单环墙图 */
