@@ -39,6 +39,8 @@ interface AppState {
   ops: RepairOp[];
   /** 编辑器模式：cell = 选取格子（翻转占用），wall = 选取墙（单独增删墙） */
   editMode: 'cell' | 'wall';
+  /** 当前汉字，用于导出文件命名（未栅格化时为空） */
+  char: string;
 }
 
 const state: AppState = {
@@ -47,6 +49,7 @@ const state: AppState = {
   walls: new Set(),
   ops: [],
   editMode: 'cell',
+  char: '',
 };
 
 /** 渲染风格预设：常见配色系（马卡龙 / 中国传统色 / 莫兰迪等） */
@@ -314,7 +317,7 @@ function saveHash(): void {
     for (let k = 0; k < 4; k++) if (state.bitmap.cells[i + k]) v |= 1 << k;
     bmHex.push(v.toString(16));
   }
-  const payload = { v: 1, N: state.N, bm: bmHex.join(''), w: [...state.walls].join(';') };
+  const payload = { v: 1, N: state.N, bm: bmHex.join(''), w: [...state.walls].join(';'), c: encodeURIComponent(state.char) };
   history.replaceState(null, '', '#' + btoa(JSON.stringify(payload)));
 }
 
@@ -332,6 +335,7 @@ function loadHash(): boolean {
         if (v & (1 << k)) state.bitmap.cells[i * 4 + k] = 1;
     }
     state.walls = new Set(payload.w ? payload.w.split(';') : []);
+    state.char = typeof payload.c === 'string' ? decodeURIComponent(payload.c) : '';
     state.ops = [];
     return true;
   } catch {
@@ -349,7 +353,10 @@ function downloadBlob(blob: Blob, name: string): void {
   URL.revokeObjectURL(a.href);
 }
 
-function exportPNG(scale: number): void {
+/** 导出文件名主体：当前字，未栅格化时回退 */
+const fileBase = () => state.char || 'knot';
+
+function exportPNG(scale: number, label: string): void {
   const svgBlob = new Blob([lastSVG], { type: 'image/svg+xml' });
   const url = URL.createObjectURL(svgBlob);
   const img = new Image();
@@ -360,7 +367,7 @@ function exportPNG(scale: number): void {
     const ctx = cv.getContext('2d')!;
     ctx.drawImage(img, 0, 0, cv.width, cv.height);
     cv.toBlob((b) => {
-      if (b) downloadBlob(b, `knot@${scale}x.png`);
+      if (b) downloadBlob(b, `${fileBase()}-${label}.png`);
       URL.revokeObjectURL(url);
     });
   };
@@ -411,7 +418,8 @@ export function init(): void {
     const font = ($('font-select') as HTMLSelectElement).value;
     // 粗细越大 ⇒ 判定占用所需的墨迹覆盖率越低 ⇒ 笔画越粗
     const threshold = 1 - +thickInput.value;
-    state.bitmap = rasterizeChar([...ch][0], font, state.N, threshold);
+    state.char = [...ch][0];
+    state.bitmap = rasterizeChar(state.char, font, state.N, threshold);
     resetWallsFromBitmap('栅格化');
     message('已栅格化 — 自动效果通常需要手工润色，请在编辑器里修字形');
     refresh();
@@ -420,6 +428,7 @@ export function init(): void {
   $('btn-load-yao').addEventListener('click', () => {
     state.N = YAO_N;
     nSel.value = String(YAO_N);
+    state.char = '瑶';
     state.bitmap = yaoBitmap();
     state.walls = new Set(YAO_WALLS.map(wallKey));
     state.ops = [];
@@ -476,10 +485,10 @@ export function init(): void {
   }
 
   $('btn-svg').addEventListener('click', () => {
-    downloadBlob(new Blob([lastSVG], { type: 'image/svg+xml' }), 'knot.svg');
+    downloadBlob(new Blob([lastSVG], { type: 'image/svg+xml' }), `${fileBase()}.svg`);
   });
-  $('btn-png2').addEventListener('click', () => exportPNG(2));
-  $('btn-png4').addEventListener('click', () => exportPNG(4));
+  $('btn-png2').addEventListener('click', () => exportPNG(2, '高清'));
+  $('btn-png4').addEventListener('click', () => exportPNG(4, '超清'));
   $('btn-share').addEventListener('click', async () => {
     saveHash();
     await navigator.clipboard.writeText(location.href);
@@ -489,6 +498,7 @@ export function init(): void {
   // 启动：hash 恢复，否则载入瑶字手工案例
   if (!loadHash()) {
     state.N = YAO_N;
+    state.char = '瑶';
     state.bitmap = yaoBitmap();
     state.walls = new Set(YAO_WALLS.map(wallKey));
   }
