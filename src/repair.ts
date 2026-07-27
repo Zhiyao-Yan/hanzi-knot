@@ -1,9 +1,12 @@
 /**
  * repair.ts — 位图管线与单环修复算法（无 DOM 依赖）。
  *
- * 位图 → 边界墙 → 开缺口（并查集生成森林，只删非森林边，绝不删桥）
- * → 奇偶修正 → 合并循环（a/b/c 单墙操作全程不重追踪，d 类翻转后重追踪）
- * → 收尾抛光（滑动缺口，环数不变）。
+ * 管线：位图 → 边界墙 → 开缺口（生成森林，每个闭圈删一条非森林边，桥边天然保留）
+ * → 奇偶修正（环数 ≡ N + 墙数 (mod 2)，单环对墙数奇偶有硬约束）
+ * → 合并循环（单墙候选按"保留字形优先"的代价升序：开口 → 回缩 → 延长 → 填充 → 桥接；
+ *   每个候选用并查集判定交叉点两侧是否异环，异环即执行并 union，环数必 −1，全程不重追踪；
+ *   候选耗尽才做单格翻转，翻转后重追踪一次）
+ * → 收尾抛光（缺口沿轮廓滑向右下，环数不变）。
  */
 
 import {
@@ -322,7 +325,7 @@ interface Candidate {
   cost: number;
 }
 
-/** 生成 a/b/c 类单墙候选，按代价升序 */
+/** 生成单墙候选，按美观代价升序（数值越小越优先，删墙类最便宜以保留字形） */
 function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Candidate[] {
   const list = [...walls].map(parseWallKey);
   const deg = pointDegrees(N, list);
@@ -344,14 +347,14 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
   }
   const cands: Candidate[] = [];
   const seen = new Set<string>();
-  // 0：开口——删任意中段墙（保留字形首选：轮廓只多一个缺口，绳带穿过去，
-  //    字形轮廓不变；删墙必保森林与度数约束，无需其他检查）
+  // 开口（cost 1）：删任意中段墙。轮廓只多一个缺口，绳带穿过去，字形不受损；
+  // 删墙不会破坏森林与度数约束，无需其他检查。
   for (const w of list) {
     const [[x1, y1], [x2, y2]] = wallEndpoints(w);
     const leaf = dOf(x1, y1) === 1 || dOf(x2, y2) === 1;
     if (!leaf) cands.push({ kind: 'remove', opKind: 'open', wall: w, cost: 1 });
   }
-  // a：笔画端点共线延长 1 格（远端格点必须无墙 ⇒ 无新圈、度数 ≤2）
+  // 延长（cost 3）：笔画端点共线伸长 1 格（远端格点必须无墙 ⇒ 无新圈、度数 ≤2）
   for (const w of list) {
     const [[x1, y1], [x2, y2]] = wallEndpoints(w);
     for (const [px, py, ox, oy] of [
@@ -371,7 +374,7 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
       cands.push({ kind: 'add', opKind: 'extend', wall: ext, cost: 3 });
     }
   }
-  // b：一般单墙填充（含内孔边）：两端点度 ≤1 且不成圈；若有位图则要求贴着字形
+  // 填充（cost 4）：一般单墙填充（含内孔边）：两端点度 ≤1 且不成圈；若有位图则要求贴着字形
   const tryAdd = (w: Wall) => {
     const k = wallKey(w);
     if (walls.has(k) || seen.has(k)) return;
@@ -393,15 +396,15 @@ function generateCandidates(N: number, walls: Set<string>, bitmap?: Bitmap): Can
   };
   for (let a = 1; a <= N - 1; a++) for (let b = 0; b <= N - 1; b++) tryAdd({ t: 'V', a, b });
   for (let a = 0; a <= N - 1; a++) for (let b = 1; b <= N - 1; b++) tryAdd({ t: 'H', a, b });
-  // c：笔画端点回缩 1 格（删叶边）
+  // 回缩（cost 2）：笔画端点缩短 1 格（删叶墙）
   for (const w of list) {
     const [[x1, y1], [x2, y2]] = wallEndpoints(w);
     if (dOf(x1, y1) === 1 || dOf(x2, y2) === 1) {
       cands.push({ kind: 'remove', opKind: 'retract', wall: w, cost: 2 });
     }
   }
-  // e：兜底桥接墙——放开贴字形与悬空限制，仅保住度数 ≤2 与无圈。
-  // 离字形近的便宜（cost 5），远的最贵（cost 6），只在前面各档都合并不动时才会被用到。
+  // 桥接（cost 5/6）：兜底墙——放开贴字形与悬空限制，仅保住度数 ≤2 与无圈，
+  // 保证相距远的环也有单墙合并路径；离字形近的 5，远的 6，仅在前面各档都合并不动时启用。
   const nearGlyph = (w: Wall): boolean => {
     if (!bitmap) return true;
     const flank: [number, number][] =
@@ -448,7 +451,7 @@ function passageStates(N: number, w: Wall, walled: boolean): [number, number] {
 export const wallSetSignature = (walls: Set<string>): string => [...walls].sort().join('|');
 
 /**
- * d 类：贴着笔画的单格翻转候选。
+ * 单格翻转候选（最后手段，唯一会改动位图的操作）：翻转 = 切换该格 4 条边界墙。
  * seenSigs 里出现过的墙集状态直接跳过（防止翻回旧状态死循环）；
  * 候选之间用试探性追踪比较翻转后的环数，选环数最少者（试探不计入承诺追踪数）。
  */
@@ -532,7 +535,8 @@ function findFlip(
 
 /**
  * 核心：修复为单环。
- * 合并循环全程只追踪 1 次；每次 d 类翻转后追加 1 次追踪。
+ * 单墙合并全程只追踪 1 次；每次翻转后追加 1 次追踪（翻转是多墙复合操作，
+ * 可能夹带 +1 分裂步，并查集只并不拆，必须重建）。
  */
 export function repairToSingleLoop(
   N: number,
@@ -560,7 +564,7 @@ export function repairToSingleLoop(
         const [s1, s2] = passageStates(N, c.wall, c.kind === 'remove');
         const l1 = loopId(s1);
         const l2 = loopId(s2);
-        if (l1 === l2) continue; // 同环 ⇒ 放墙 +1 / 删墙 +1，跳过
+        if (l1 === l2) continue; // 同环 ⇒ 执行会分裂（+1），跳过
         // 异环 ⇒ 合并，环数必 −1；并查集编号严格正确，无需重追踪
         if (c.kind === 'add') walls.add(wallKey(c.wall));
         else walls.delete(wallKey(c.wall));
@@ -582,7 +586,7 @@ export function repairToSingleLoop(
         applied = true;
         break;
       }
-      if (!applied) return; // 白名单耗尽
+      if (!applied) return; // 单墙候选全部同环，需要翻转
     }
   };
 
@@ -599,7 +603,7 @@ export function repairToSingleLoop(
         loops,
         traceCount,
         flipCount,
-        failure: '白名单操作耗尽且无位图可做 d 类翻转',
+        failure: '单墙候选耗尽且无位图可做翻转',
       };
     }
     if (flipCount >= maxFlips) {
@@ -610,7 +614,7 @@ export function repairToSingleLoop(
         loops,
         traceCount,
         flipCount,
-        failure: `d 类翻转超过上限 ${maxFlips} 次仍未收敛`,
+        failure: `翻转超过上限 ${maxFlips} 次仍未收敛`,
       };
     }
     const flip = findFlip(N, walls, bm, seenSigs);
@@ -622,7 +626,7 @@ export function repairToSingleLoop(
         loops,
         traceCount,
         flipCount,
-        failure: '白名单与合法翻转候选均耗尽（含状态去重）',
+        failure: '单墙候选与合法翻转候选均耗尽（含状态去重）',
       };
     }
     setCell(bm, flip.cell[0], flip.cell[1], !getCell(bm, flip.cell[0], flip.cell[1]));

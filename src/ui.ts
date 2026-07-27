@@ -165,7 +165,7 @@ function renderEditor(): void {
   parts.push(
     `<rect x="1" y="1" width="${N - 2}" height="${N - 2}" fill="none" stroke="rgba(192,230,242,0.9)" stroke-width="0.08" stroke-dasharray="0.3 0.2" pointer-events="none"/>`
   );
-  // 墙图叠加：实墙紫、缺口粉虚线、额外墙（延长等）蓝
+  // 墙图叠加：位图边界上的墙紫色实线、缺口粉色虚线、不在边界上的墙（单线笔画/修复所加）蓝色
   const wallLine = (w: Wall) =>
     w.t === 'V'
       ? `x1="${w.a}" y1="${w.b}" x2="${w.a}" y2="${w.b + 1}"`

@@ -68,9 +68,10 @@ describe('验收 5：瑶字黄金向量', () => {
     for (const w of YAO_WALLS) expect(isValidWall(YAO_N, w)).toBe(true);
     const tr = trace(YAO_N, YAO_WALLS);
     expect(tr.count).toBe(1);
+    // 900 段 = 420 个内部交叉点各两次 + 60 个边框反射点各一次
     expect(tr.lengths).toEqual([900]);
-    // 900 = 420 个内部交叉点各两次 + 60 个边框反射点各一次
-    expect(tr.directedCount).toBe(2);
+    // 每段的正反两个方向都登记了同一环号
+    expect(tr.loopOf.size).toBe(1800);
   });
 
   it('附加断言：11 个连通分支、全部开放路径（无闭圈）、格点关联墙数 ≤ 2', () => {

@@ -91,69 +91,49 @@ export function step(
 }
 
 export interface TraceResult {
-  /** 无向环数 */
+  /** 环数 */
   count: number;
-  /** 每条无向环的有向长度（降序） */
+  /** 每条环的长度 = 段数（降序） */
   lengths: number[];
-  /** 状态编码 → 无向环编号（0..count-1） */
+  /** 状态编码 → 环编号（每段的正反两个方向登记同一编号） */
   loopOf: Map<number, number>;
-  /** 有向环数（= 2 × 无向环数） */
-  directedCount: number;
 }
 
-/** 全图追踪：返回环数、长度分布与无向环编号 */
+/**
+ * 全图追踪：无向绳段上的轨道遍历。
+ * 从每个未登记的段任取一个方向出发，沿 step 走到回到起点即一条环；
+ * 行走中把当前有向状态与其反向伙伴同时登记同一环号（= 标记无向段），
+ * 因此每条物理环只被走一次，反向轨道天然被跳过，无需事后配对。
+ * 方向只作为行走的临时变量存在，不进入任何持久结构的语义。
+ */
 export function trace(N: number, walls: Iterable<Wall>): TraceResult {
   const W = buildWallMap(N, walls);
-  // 收集全部合法状态
-  const states: number[] = [];
-  for (let i = 0; i <= 2 * N; i++)
-    for (let j = 0; j <= 2 * N; j++) {
-      if ((i + j) % 2 === 0) continue;
-      for (const dx of [-1, 1])
-        for (const dy of [-1, 1])
-          if (validState(N, i, j, dx, dy)) states.push(encodeState(N, i, j, dx, dy));
-    }
-  const unseen = new Set(states);
-  const dirLoopOf = new Map<number, number>(); // 状态 → 有向环编号
-  const dirLens: number[] = [];
-  while (unseen.size > 0) {
-    const start: number = unseen.values().next().value!;
-    let [i, j, dx, dy] = decodeState(N, start);
-    let cur = start;
-    let k = 0;
-    const id = dirLens.length;
-    while (unseen.has(cur)) {
-      unseen.delete(cur);
-      dirLoopOf.set(cur, id);
-      [i, j, dx, dy] = step(N, W, i, j, dx, dy);
-      cur = encodeState(N, i, j, dx, dy);
-      k++;
-    }
-    dirLens.push(k);
-  }
-  // 无向：每个状态与其反向伙伴 (i-dx, j-dy, -dx, -dy) 同环
-  const uf = new UnionFind(dirLens.length);
-  for (const s of states) {
-    const [i, j, dx, dy] = decodeState(N, s);
-    const rev = encodeState(N, i - dx, j - dy, -dx, -dy);
-    const a = dirLoopOf.get(s)!;
-    const b = dirLoopOf.get(rev)!;
-    uf.union(a, b);
-  }
-  // 压缩为 0..count-1 的无向编号
-  const remap = new Map<number, number>();
-  const lengths: number[] = [];
-  for (let d = 0; d < dirLens.length; d++) {
-    const r = uf.find(d);
-    if (!remap.has(r)) {
-      remap.set(r, lengths.length);
-      lengths.push(dirLens[d]);
-    }
-  }
   const loopOf = new Map<number, number>();
-  for (const [s, d] of dirLoopOf) loopOf.set(s, remap.get(uf.find(d))!);
+  const lengths: number[] = [];
+  for (let si = 0; si <= 2 * N; si++)
+    for (let sj = 0; sj <= 2 * N; sj++) {
+      if ((si + sj) % 2 === 0) continue;
+      for (const sdx of [-1, 1])
+        for (const sdy of [-1, 1]) {
+          if (!validState(N, si, sj, sdx, sdy)) continue;
+          const start = encodeState(N, si, sj, sdx, sdy);
+          if (loopOf.has(start)) continue;
+          const id = lengths.length;
+          let [i, j, dx, dy] = [si, sj, sdx, sdy];
+          let cur = start;
+          let k = 0;
+          do {
+            loopOf.set(cur, id);
+            loopOf.set(encodeState(N, i - dx, j - dy, -dx, -dy), id);
+            [i, j, dx, dy] = step(N, W, i, j, dx, dy);
+            cur = encodeState(N, i, j, dx, dy);
+            k++;
+          } while (cur !== start);
+          lengths.push(k);
+        }
+    }
   lengths.sort((x, y) => y - x);
-  return { count: lengths.length, lengths, loopOf, directedCount: dirLens.length };
+  return { count: lengths.length, lengths, loopOf };
 }
 
 /** 追踪一条从给定状态出发的有向环，返回顶点序列 [i,j] 与状态序列 */

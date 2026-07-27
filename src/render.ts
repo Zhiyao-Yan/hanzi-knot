@@ -1,7 +1,7 @@
 /**
  * render.ts — 凯尔特结 SVG 渲染器（无 DOM 依赖，输出 SVG 字符串）。
  *
- * 绸带 = 三层描边同一路径：深紫外轮廓 → 粉色渐变填充 → 内侧高光。
+ * 绸带 = 三层描边同一路径：外轮廓 → 绸带色（单环渐变 / 多环逐环取色）→ 内侧高光。
  * 编织规则：V 型交叉点（i 偶）"/"向绳段在上，H 型（i 奇）"\"向在上。
  * 沿绳带相邻自由交叉点 i 奇偶交替 ⇒ 自动严格交替编织（渲染前断言）。
  */
@@ -14,7 +14,7 @@ export interface RenderOptions {
   margin: number;
   /** 绸带宽度（格的倍数） */
   ribbonWidth: number;
-  /** 紫色轮廓单边厚度（格的倍数） */
+  /** 轮廓单边厚度（格的倍数） */
   outlineWidth: number;
   /** 转角圆角半径（格的倍数） */
   filletRadius: number;
@@ -184,7 +184,7 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
   const toY = (j: number) => o.margin + j * u;
   const { overSlash, overLoop, loops } = computeWeave(N, walls, o.invertWeave);
   const M = 2 * N + 1;
-  // 环数 >1：逐环上色以便区分；单环：粉色渐变绸带
+  // 环数 >1：逐环上色以便区分；单环：渐变绸带
   const multi = loops.length > 1;
   const ribbonOf = (k: number) => (multi ? o.loopColors[k % o.loopColors.length] : 'url(#ribbon)');
 
@@ -209,7 +209,7 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
     `<rect x="${(o.margin - fw) / 1}" y="${o.margin - fw}" width="${2 * N * u + 2 * fw}" height="${2 * N * u + 2 * fw}" rx="${o.cell * 0.7}" fill="none" stroke="${o.colors.frame}" stroke-width="${fw}"/>`
   );
 
-  // 基础层：所有环的外轮廓，再所有环的粉带
+  // 基础层：先画所有环的外轮廓，再叠所有环的绸带
   for (const d of paths)
     svg.push(
       `<path d="${d}" fill="none" stroke="${o.colors.outline}" stroke-width="${outlineW.toFixed(2)}" stroke-linejoin="round"/>`
@@ -237,7 +237,7 @@ export function renderSVG(N: number, walls: Wall[], options: Partial<RenderOptio
       loop: overLoop.get(key) ?? 0,
     });
   }
-  const ext = o.outlineWidth * o.cell; // 粉带两端略伸出轮廓，避免出现横切缝
+  const ext = o.outlineWidth * o.cell; // 绸带两端略伸出轮廓，避免出现横切缝
   for (const s of overSegs) {
     svg.push(
       `<line x1="${s.x1.toFixed(2)}" y1="${s.y1.toFixed(2)}" x2="${s.x2.toFixed(2)}" y2="${s.y2.toFixed(2)}" stroke="${o.colors.outline}" stroke-width="${outlineW.toFixed(2)}"/>`

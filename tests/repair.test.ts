@@ -93,7 +93,7 @@ describe('验收 6：修复算法性质', () => {
     }
   });
 
-  it('合并步全程不重追踪：追踪次数 ≤ 1 + d 类操作数', () => {
+  it('合并步全程不重追踪：追踪次数 ≤ 1 + 翻转次数', () => {
     for (let seed = 1; seed <= 25; seed++) {
       const bm = randomBitmap(seed * 3000 + 11);
       const { result } = pipeline(bm);
